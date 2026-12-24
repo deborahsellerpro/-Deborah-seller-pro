@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deborah Seller Pro</title>
+<style>
+:root{--fond:#f7f0ff;--carte:#fff;--texte:#2a0a55;--violet:#5a0fb0;--or:#ffcc33;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--fond:#16062b;--carte:#27104a;--texte:#f3eaff;--violet:#8b3fe0;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:var(--fond);color:var(--texte)}
+header{background:#3b0775;color:var(--or);text-align:center;padding:16px;font-size:22px;font-weight:800;border-bottom:4px solid var(--or)}
+main{max-width:600px;margin:auto;padding:14px}
+.c{background:var(--carte);border-radius:16px;padding:14px;margin-bottom:12px;box-shadow:0 2px 8px #0002}
+label{display:block;font-size:14px;margin-top:8px}
+input,select,button{font:inherit;width:100%;padding:11px;border-radius:10px;margin-top:4px;border:1px solid #b9a0dd;background:var(--carte);color:var(--texte)}
+button{background:var(--violet);color:#fff;border:0;font-weight:700}
+button.or{background:var(--or);color:#2a0a55}
+button.rouge{background:#c4213f}
+.duo{display:flex;gap:8px}.bas{color:#d97700;font-weight:700}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>♛ DEBORAH SELLER PRO</header>
+<main>
+<p id="msg" role="status"></p>
+
+<section id="connexion" class="c" hidden>
+<label>Email<input id="email" type="email"></label>
+<label>Mot de passe (6 caractères minimum)<input id="mdp" type="password"></label>
+<button id="entrer">Se connecter</button>
+<button id="creer" class="or">Créer un compte</button>
+</section>
+
+<section id="app" hidden>
+<div class="c" id="resume"></div>
+<button id="nouveau" class="or">+ Ajouter un produit</button>
+<div class="c" id="fiche" hidden>
+<label>Nom du produit<input id="nom"></label>
+<label>Type<select id="type"><option value="nouveau">Nouveau</option><option value="ancien">Ancien</option></select></label>
+<label>Qualité<input id="qualite"></label>
+<label>Prix d’achat (Ar)<input id="achat" type="number" min="0"></label>
+<label>Prix de vente (Ar)<input id="vente" type="number" min="0"></label>
+<label><span id="lqte"></span><input id="qte" type="number" step="1"></label>
+<button id="garder">Enregistrer</button>
+<button id="fermer" class="or">Annuler</button>
+<button id="suppr" class="rouge">Supprimer</button>
+</div>
+<input id="cherche" placeholder="Rechercher un produit…">
+<div id="liste"></div>
+<button id="sortir">Se déconnecter</button>
+</section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const ar = n => Number(n).toLocaleString('fr-FR') + ' Ar';
+const dire = t => { $('msg').textContent = t; scrollTo(0,0); };
+let db, produits = [], courant = null;
+
+if (!window.supabase) dire('Connexion Internet nécessaire. Rechargez la page.');
+else {
+  db = supabase.createClient('https://jyxhzvvosywvqlabzaxr.supabase.co','sb_publishable_U9mxxFIEVRIDSHe25RV3qw_GZwdjNEi');
+  db.auth.onAuthStateChange((e, session) => {
+    $('connexion').hidden = !!session;
+    $('app').hidden = !session;
+    if (session) setTimeout(charger, 0);
+    else { produits = []; $('liste').innerHTML = ''; }
+  });
+}
+
+async function authentifier(creation) {
+  const infos = { email: $('email').value.trim(), password: $('mdp').value };
+  dire('Patientez…');
+  const { data, error } = creation ? await db.auth.signUp(infos) : await db.auth.signInWithPassword(infos);
+  dire(error ? 'Erreur : ' + error.message : creation && !data.session ? 'Compte créé. Confirmez votre email.' : '');
+}
+
+async function charger() {
+  const { data, error } = await db.from('produits').select('*, mouvements_stock(quantite)').order('nom');
+  if (error) return dire('Erreur : ' + error.message);
+  produits = data.map(p => ({ ...p, stock: p.mouvements_stock.reduce((s, m) => s + m.quantite, 0) }));
+  afficher();
+}
+
+function afficher() {
+  const valeur = produits.reduce((s, p) => s + p.stock * p.prix_achat, 0);
+  $('resume').textContent = produits.length + ' produit(s) · Valeur du stock : ' + ar(valeur);
+  $('liste').innerHTML = '';
+  const mot = $('cherche').value.toLowerCase();
+  produits.filter(p => p.nom.toLowerCase().includes(mot)).forEach(p => {
+    const d = document.createElement('div');
+    d.className = 'c';
+    const ligne = (t, cls) => { const e = document.createElement('div'); e.textContent = t; if (cls) e.className = cls; d.append(e); };
+    ligne(p.nom + ' (' + p.type + ')');
+    ligne('Stock : ' + p.stock + (p.stock <= p.seuil_alerte ? ' ⚠ Stock faible' : ''), p.stock <= p.seuil_alerte ? 'bas' : '');
+    ligne('Vente : ' + ar(p.prix_vente) + ' · Marge par pièce : ' + ar(p.prix_vente - p.prix_achat));
+    const b = document.createElement('button');
+    b.textContent = 'Modifier';
+    b.onclick = () => ouvrir(p);
+    d.append(b);
+    $('liste').append(d);
+  });
+}
+
+function ouvrir(p) {
+  courant = p;
+  $('fiche').hidden = false;
+  $('suppr').hidden = !p;
+  $('nom').value = p ? p.nom : '';
+  $('type').value = p ? p.type : 'nouveau';
+  $('qualite').value = p ? p.qualite || '' : '';
+  $('achat').value = p ? p.prix_achat : '';
+  $('vente').value = p ? p.prix_vente : '';
+  $('qte').value = '';
+  $('lqte').textContent = p ? 'Entrée (+) ou sortie (−) de stock. Actuel : ' + p.stock : 'Quantité en stock';
+  $('fiche').scrollIntoView();
+}
+
+async function garder() {
+  const p = { nom: $('nom').value.trim(), type: $('type').value, qualite: $('qualite').value.trim(),
+    prix_achat: Number($('achat').value), prix_vente: Number($('vente').value) };
+  const q = Number($('qte').value);
+  if (!p.nom) return dire('Écrivez le nom du produit.');
+  if (!Number.isInteger(q) || (courant ? courant.stock : 0) + q < 0) return dire('Quantité impossible.');
+  $('garder').disabled = true;
+  const table = db.from('produits');
+  const { data, error } = await (courant ? table.update(p).eq('id', courant.id) : table.insert(p)).select().single();
+  let erreur = error;
+  if (!erreur && q) erreur = (await db.from('mouvements_stock').insert({ produit_id: data.id, quantite: q })).error;
+  $('garder').disabled = false;
+  $('fiche').hidden = true;
+  await charger();
+  dire(erreur ? 'Erreur : ' + erreur.message : 'Produit enregistré ✔');
+}
+
+$('entrer').onclick = () => authentifier(false);
+$('creer').onclick = () => authentifier(true);
+$('sortir').onclick = () => db.auth.signOut();
+$('nouveau').onclick = () => ouvrir(null);
+$('fermer').onclick = () => $('fiche').hidden = true;
+$('garder').onclick = garder;
+$('cherche').oninput = afficher;
+$('suppr').onclick = async () => {
+  if (!confirm('Supprimer ce produit ?')) return;
+  const { error } = await db.from('produits').delete().eq('id', courant.id);
+  $('fiche').hidden = true;
+  await charger();
+  dire(error ? 'Erreur : ' + error.message : 'Produit supprimé.');
+};
+</script>
+</body>
+</html>
